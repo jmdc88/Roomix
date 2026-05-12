@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { useParams, useLocation } from "wouter";
+import { useParams } from "wouter";
 import { useGetRoom, getGetRoomQueryKey } from "@workspace/api-client-react";
 import { RoomProvider, useRoomContext } from "@/contexts/RoomContext";
 import { UsernameModal } from "@/components/room/UsernameModal";
@@ -15,10 +15,10 @@ const MIN_VIDEO_PX = 120;
 const MIN_CHAT_PX = 80;
 
 function RoomLayout() {
-  const { username, setUsername, state, socket, roomId, localStream, setLocalStream } =
-    useRoomContext();
+  const { setUsername, state, localStream, setLocalStream } = useRoomContext();
   const [micEnabled, setMicEnabled] = useState(false);
   const [camEnabled, setCamEnabled] = useState(false);
+  const [hasJoined, setHasJoined] = useState(false);
 
   // Resizable split between video and chat
   const containerRef = useRef<HTMLDivElement>(null);
@@ -31,7 +31,7 @@ function RoomLayout() {
     const totalH = rect.height;
     const newVideoH = e.clientY - rect.top;
     const clampedFrac = Math.max(
-      (MIN_VIDEO_PX) / totalH,
+      MIN_VIDEO_PX / totalH,
       Math.min((totalH - MIN_CHAT_PX) / totalH, newVideoH / totalH)
     );
     setVideoFraction(clampedFrac);
@@ -58,7 +58,6 @@ function RoomLayout() {
     document.body.style.userSelect = "none";
   };
 
-  // Initialize media devices when toggled
   useEffect(() => {
     async function updateMedia() {
       if (micEnabled || camEnabled) {
@@ -82,8 +81,15 @@ function RoomLayout() {
     updateMedia();
   }, [micEnabled, camEnabled]);
 
-  if (!username) {
-    return <UsernameModal onSubmit={setUsername} />;
+  const handleJoin = (name: string, avatarId: number) => {
+    localStorage.setItem("roomix_username", name);
+    localStorage.setItem("roomix_avatar", String(avatarId));
+    setUsername(name);
+    setHasJoined(true);
+  };
+
+  if (!hasJoined) {
+    return <UsernameModal onSubmit={handleJoin} />;
   }
 
   if (!state?.room) {
@@ -91,7 +97,7 @@ function RoomLayout() {
       <div className="flex h-[100dvh] items-center justify-center bg-background">
         <div className="flex flex-col items-center gap-4">
           <Loader2 className="w-8 h-8 animate-spin text-primary" />
-          <p className="text-muted-foreground">🎬 Connecting to room...</p>
+          <p className="text-muted-foreground">Connecting to room...</p>
         </div>
       </div>
     );
@@ -129,7 +135,7 @@ function RoomLayout() {
       {/* Floating Webcams */}
       <WebcamGrid />
 
-      {/* Floating bottom media bar */}
+      {/* Floating bottom AV bar */}
       <div className="absolute bottom-6 left-1/2 -translate-x-1/2 bg-card/80 backdrop-blur-md border border-border rounded-full p-2 flex items-center gap-2 shadow-xl z-40">
         <Button
           variant="ghost"
@@ -138,7 +144,6 @@ function RoomLayout() {
             micEnabled ? "bg-primary/20 text-primary" : "bg-muted text-muted-foreground"
           }`}
           onClick={() => setMicEnabled(!micEnabled)}
-          title={micEnabled ? "🎙️ Mute mic" : "🎙️ Unmute mic"}
         >
           {micEnabled ? <Mic className="w-4 h-4" /> : <MicOff className="w-4 h-4" />}
         </Button>
@@ -149,7 +154,6 @@ function RoomLayout() {
             camEnabled ? "bg-primary/20 text-primary" : "bg-muted text-muted-foreground"
           }`}
           onClick={() => setCamEnabled(!camEnabled)}
-          title={camEnabled ? "📷 Turn off camera" : "📷 Turn on camera"}
         >
           {camEnabled ? <Video className="w-4 h-4" /> : <VideoOff className="w-4 h-4" />}
         </Button>
@@ -182,11 +186,11 @@ export default function Room() {
     return (
       <div className="flex h-screen items-center justify-center bg-background">
         <div className="text-center space-y-4">
-          <h1 className="text-4xl font-bold">😕 Room not found</h1>
+          <h1 className="text-4xl font-bold">Room not found</h1>
           <p className="text-muted-foreground">
-            The room you&apos;re looking for doesn&apos;t exist or has expired.
+            This room doesn&apos;t exist or has expired.
           </p>
-          <Button onClick={() => (window.location.href = "/")}>🏠 Return Home</Button>
+          <Button onClick={() => (window.location.href = "/")}>Return Home</Button>
         </div>
       </div>
     );

@@ -5,6 +5,7 @@ export type ControlMode = "host" | "shared" | "vote";
 export interface RoomUser {
   id: string;
   username: string;
+  avatarId: number;
   peerId: string;
   isMuted: boolean;
   isCameraOn: boolean;
@@ -40,6 +41,7 @@ export interface Room {
   currentTimestamp: number;
   isPlaying: boolean;
   vote: Vote | null;
+  lastSyncAt: number;
 }
 
 const rooms = new Map<string, Room>();
@@ -57,7 +59,7 @@ export function createRoom(name?: string): Room {
     name: name || generateRoomName(),
     createdAt: new Date().toISOString(),
     hostId: "",
-    controlMode: "host",
+    controlMode: "shared",
     isLocked: false,
     users: new Map(),
     queue: [],
@@ -66,6 +68,7 @@ export function createRoom(name?: string): Room {
     currentTimestamp: 0,
     isPlaying: false,
     vote: null,
+    lastSyncAt: Date.now(),
   };
   rooms.set(id, room);
   return room;
@@ -98,7 +101,6 @@ export function addUserToRoom(room: Room, user: RoomUser): void {
 export function removeUserFromRoom(room: Room, userId: string): string | null {
   room.users.delete(userId);
   if (room.users.size === 0) {
-    // Empty room — clean up after delay
     setTimeout(() => {
       if (rooms.get(room.id)?.users.size === 0) {
         rooms.delete(room.id);
@@ -106,7 +108,6 @@ export function removeUserFromRoom(room: Room, userId: string): string | null {
     }, 60_000);
     return null;
   }
-  // Transfer host if needed
   if (room.hostId === userId) {
     const newHost = Array.from(room.users.values())[0];
     room.hostId = newHost.id;

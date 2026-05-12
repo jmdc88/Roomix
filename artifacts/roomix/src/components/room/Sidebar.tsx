@@ -2,11 +2,10 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useRoomContext } from "@/contexts/RoomContext";
 import { useTheme } from "@/contexts/ThemeContext";
 import { ScrollArea } from "@/components/ui/scroll-area";
-import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import {
   Mic, MicOff, Video, VideoOff, Crown, Copy, Check,
-  Settings, UserMinus, ShieldAlert, Plus, Trash2,
-  SkipForward, ListMusic, HelpCircle, LogOut, Sun, Moon,
+  Settings, UserMinus, Plus, Trash2, SkipForward,
+  ListMusic, HelpCircle, LogOut, Sun, Moon, ShieldAlert,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
@@ -17,6 +16,7 @@ import { Label } from "@/components/ui/label";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import { useLocation } from "wouter";
+import { AnimalFace } from "./AnimalAvatars";
 
 const MIN_SECTION_PX = 80;
 
@@ -27,7 +27,7 @@ export function Sidebar() {
   const [queueUrl, setQueueUrl] = useState("");
   const [, setLocation] = useLocation();
 
-  // Resizable split between users and queue
+  // Resizable users/queue split
   const sidebarRef = useRef<HTMLDivElement>(null);
   const [usersFraction, setUsersFraction] = useState(0.42);
   const isDragging = useRef(false);
@@ -35,7 +35,6 @@ export function Sidebar() {
   const onMouseMove = useCallback((e: MouseEvent) => {
     if (!isDragging.current || !sidebarRef.current) return;
     const rect = sidebarRef.current.getBoundingClientRect();
-    // Subtract header height (~100px for room name + invite button)
     const headerH = 100;
     const available = rect.height - headerH;
     const relY = e.clientY - rect.top - headerH;
@@ -75,58 +74,39 @@ export function Sidebar() {
 
   const isLocalHost = socket?.id === state?.hostId;
 
-  const handleControlModeChange = (mode: "host" | "shared" | "vote") => {
-    if (!socket) return;
-    socket.emit("set-control-mode", { roomId, mode });
-  };
+  const handleSkip = () => socket?.emit("media-skip", { roomId });
+  const handleKickUser = (userId: string) => socket?.emit("kick-user", { roomId, userId });
+  const handleMuteUser = (userId: string) => socket?.emit("mute-user", { roomId, userId });
+  const handleTransferHost = (userId: string) => socket?.emit("transfer-host", { roomId, userId });
+  const handleControlModeChange = (mode: "host" | "shared" | "vote") =>
+    socket?.emit("set-control-mode", { roomId, mode });
+  const handleLockToggle = (locked: boolean) => socket?.emit("lock-room", { roomId, locked });
 
-  const handleLockToggle = (locked: boolean) => {
-    if (!socket) return;
-    socket.emit("lock-room", { roomId, locked });
-  };
-
-  const handleKickUser = (userId: string) => {
-    if (!socket) return;
-    socket.emit("kick-user", { roomId, userId });
-  };
-
-  const handleMuteUser = (userId: string) => {
-    if (!socket) return;
-    socket.emit("mute-user", { roomId, userId });
-  };
-
-  const handleTransferHost = (userId: string) => {
-    if (!socket) return;
-    socket.emit("transfer-host", { roomId, userId });
-  };
-
-  const handleSkip = () => {
-    if (!socket) return;
-    socket.emit("media-skip", { roomId });
-  };
-
-  const handleRemoveFromQueue = (index: number) => {
-    if (!socket) return;
-    socket.emit("remove-from-queue", { roomId, index });
+  const handleLeave = () => {
+    socket?.emit("leave-room", { roomId });
+    localStream?.getTracks().forEach((t) => t.stop());
+    setLocation("/");
   };
 
   const handleAddToQueue = (e: React.FormEvent) => {
     e.preventDefault();
     if (!queueUrl.trim() || !socket) return;
-    const title = queueUrl.startsWith("magnet:") ? "Magnet Torrent" : queueUrl.split("/").pop() || "Video Link";
+    const title = queueUrl.startsWith("magnet:")
+      ? "Magnet Stream"
+      : queueUrl.split("/").pop() || "Video";
     socket.emit("add-to-queue", { roomId, url: queueUrl.trim(), title });
     setQueueUrl("");
   };
 
-  const handleLeave = () => {
-    if (socket) socket.emit("leave-room", { roomId });
-    if (localStream) localStream.getTracks().forEach((t) => t.stop());
-    setLocation("/");
-  };
+  const handleRemoveFromQueue = (index: number) =>
+    socket?.emit("remove-from-queue", { roomId, index });
 
   return (
-    <div ref={sidebarRef} className="w-64 border-r border-border bg-sidebar flex flex-col h-full shrink-0 relative z-10">
-      {/* Header */}
+    <div
+      ref={sidebarRef}
+      className="w-64 border-r border-border bg-sidebar flex flex-col h-full shrink-0 relative z-10"
+    >
+      {/* ── Header ────────────────────────────────────────── */}
       <div className="p-4 border-b border-border shrink-0">
         <div className="flex items-center justify-between mb-2">
           <h2 className="font-semibold text-base truncate pr-1 flex-1">
@@ -134,25 +114,19 @@ export function Sidebar() {
           </h2>
 
           <div className="flex items-center gap-1 shrink-0">
-            {/* Theme toggle */}
             <Button
               variant="ghost"
               size="icon"
               className="w-7 h-7 text-muted-foreground hover:text-foreground"
               onClick={toggleTheme}
-              title={theme === "dark" ? "Switch to light mode" : "Switch to dark mode"}
+              title={theme === "dark" ? "Light mode" : "Dark mode"}
             >
               {theme === "dark" ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
             </Button>
 
-            {/* Settings gear */}
             <Popover>
               <PopoverTrigger asChild>
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  className="w-7 h-7 text-muted-foreground hover:text-foreground"
-                >
+                <Button variant="ghost" size="icon" className="w-7 h-7 text-muted-foreground hover:text-foreground">
                   <Settings className="w-3.5 h-3.5" />
                 </Button>
               </PopoverTrigger>
@@ -169,11 +143,11 @@ export function Sidebar() {
                       <Label className="text-xs text-muted-foreground">Control Mode</Label>
                       <Select value={state?.controlMode} onValueChange={handleControlModeChange}>
                         <SelectTrigger className="h-8 text-xs">
-                          <SelectValue placeholder="Select mode" />
+                          <SelectValue />
                         </SelectTrigger>
                         <SelectContent>
-                          <SelectItem value="shared">Shared (Anyone)</SelectItem>
-                          <SelectItem value="vote">Vote (Democracy)</SelectItem>
+                          <SelectItem value="shared">Shared — anyone can control</SelectItem>
+                          <SelectItem value="vote">Vote — democracy</SelectItem>
                           <SelectItem value="host">Host Only</SelectItem>
                         </SelectContent>
                       </Select>
@@ -182,7 +156,7 @@ export function Sidebar() {
                     <div className="flex items-center justify-between">
                       <div>
                         <Label className="text-xs text-muted-foreground">Room Lock</Label>
-                        <p className="text-[10px] text-muted-foreground">Prevent new users</p>
+                        <p className="text-[10px] text-muted-foreground">Block new users</p>
                       </div>
                       <Switch checked={state?.isLocked} onCheckedChange={handleLockToggle} />
                     </div>
@@ -221,17 +195,25 @@ export function Sidebar() {
         </Button>
       </div>
 
-      {/* Users — resizable top section */}
+      {/* ── Users (resizable top) ─────────────────────────── */}
       <div
         className="flex flex-col min-h-0 overflow-hidden"
         style={{ height: `${usersFraction * 100}%` }}
       >
-        <div className="px-3 pt-3 pb-1 shrink-0">
-          <div className="text-xs font-semibold text-muted-foreground uppercase tracking-wider flex justify-between items-center">
-            <span>Online — {state?.users.length || 0}</span>
-            {state?.isLocked && <LockIcon />}
-          </div>
+        <div className="px-3 pt-3 pb-1 shrink-0 flex items-center justify-between">
+          <span className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">
+            Online — {state?.users.length || 0}
+          </span>
+          {state?.isLocked && (
+            <Tooltip>
+              <TooltipTrigger>
+                <ShieldAlert className="w-3.5 h-3.5 text-red-400" />
+              </TooltipTrigger>
+              <TooltipContent>Room is locked</TooltipContent>
+            </Tooltip>
+          )}
         </div>
+
         <ScrollArea className="flex-1 px-3 pb-2">
           <div className="space-y-0.5">
             {state?.users.map((user) => (
@@ -240,11 +222,7 @@ export function Sidebar() {
                 className="flex items-center justify-between p-1.5 rounded-md hover:bg-accent group transition-colors"
               >
                 <div className="flex items-center gap-2 min-w-0">
-                  <Avatar className="w-6 h-6 border border-border shrink-0">
-                    <AvatarFallback className="bg-primary/20 text-primary text-[10px]">
-                      {user.username.slice(0, 2).toUpperCase()}
-                    </AvatarFallback>
-                  </Avatar>
+                  <AnimalFace id={user.avatarId ?? 0} size={28} />
                   <div className="flex items-center gap-1 min-w-0">
                     <span className="text-sm truncate">{user.username}</span>
                     {user.id === state.hostId && (
@@ -259,8 +237,16 @@ export function Sidebar() {
                 </div>
 
                 <div className="flex items-center gap-1 text-muted-foreground shrink-0">
-                  {user.isMuted ? <MicOff className="w-3 h-3 text-red-400" /> : <Mic className="w-3 h-3" />}
-                  {user.isCameraOn ? <Video className="w-3 h-3" /> : <VideoOff className="w-3 h-3 opacity-30" />}
+                  {user.isMuted ? (
+                    <MicOff className="w-3 h-3 text-red-400" />
+                  ) : (
+                    <Mic className="w-3 h-3 opacity-40" />
+                  )}
+                  {user.isCameraOn ? (
+                    <Video className="w-3 h-3" />
+                  ) : (
+                    <VideoOff className="w-3 h-3 opacity-30" />
+                  )}
 
                   {isLocalHost && user.id !== socket?.id && (
                     <DropdownMenu>
@@ -296,7 +282,7 @@ export function Sidebar() {
         </ScrollArea>
       </div>
 
-      {/* Drag handle between users and queue */}
+      {/* ── Drag handle ───────────────────────────────────── */}
       <div
         onMouseDown={startResize}
         className="h-[5px] bg-border hover:bg-primary/50 cursor-row-resize transition-colors shrink-0 flex items-center justify-center group"
@@ -304,7 +290,7 @@ export function Sidebar() {
         <div className="w-8 h-[3px] rounded-full bg-muted-foreground/30 group-hover:bg-primary/60 transition-colors" />
       </div>
 
-      {/* Queue — fills remaining space */}
+      {/* ── Queue (fills remaining) ───────────────────────── */}
       <div className="flex flex-col min-h-0 flex-1 overflow-hidden">
         <div className="px-3 pt-2.5 pb-2 shrink-0">
           <div className="flex items-center justify-between mb-2">
@@ -322,7 +308,7 @@ export function Sidebar() {
                   </Button>
                 </PopoverTrigger>
                 <PopoverContent className="w-52 text-xs bg-card border-border">
-                  <p className="font-medium mb-1">Supported formats:</p>
+                  <p className="font-medium mb-1">Supported:</p>
                   <ul className="list-disc list-inside space-y-0.5 text-muted-foreground ml-1">
                     <li>Direct links (.mp4, .webm)</li>
                     <li>Magnet URI links</li>
@@ -368,13 +354,15 @@ export function Sidebar() {
               </div>
               <div className="bg-primary/10 border border-primary/20 rounded-md p-2">
                 <p className="text-xs font-medium text-primary truncate" title={state.currentMedia}>
-                  {state.currentMedia.startsWith("magnet:") ? "Magnet Stream" : state.currentMedia.split("/").pop()}
+                  {state.currentMedia.startsWith("magnet:")
+                    ? "Magnet Stream"
+                    : state.currentMedia.split("/").pop()}
                 </p>
               </div>
             </div>
           )}
 
-          {(!state?.queue || state.queue.length === 0) ? (
+          {!state?.queue || state.queue.length === 0 ? (
             <div className="text-center text-xs text-muted-foreground py-4 border border-dashed border-border rounded-md">
               Queue is empty
             </div>
@@ -407,16 +395,5 @@ export function Sidebar() {
         </ScrollArea>
       </div>
     </div>
-  );
-}
-
-function LockIcon() {
-  return (
-    <Tooltip>
-      <TooltipTrigger>
-        <ShieldAlert className="w-3.5 h-3.5 text-red-400" />
-      </TooltipTrigger>
-      <TooltipContent>Room is locked</TooltipContent>
-    </Tooltip>
   );
 }

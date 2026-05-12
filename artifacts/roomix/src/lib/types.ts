@@ -2,6 +2,7 @@ export type User = {
   id: string; 
   username: string; 
   peerId: string; 
+  avatarId: number;
   isMuted: boolean; 
   isCameraOn: boolean; 
   isHost: boolean 
@@ -31,7 +32,7 @@ export type VoteState = {
 } | null;
 
 export type RoomState = { 
-  room: any; // Room from api
+  room: any;
   users: User[]; 
   queue: QueueItem[]; 
   currentMedia: string | null; 

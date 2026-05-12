@@ -18,22 +18,20 @@ function formatTime(seconds: number) {
 async function searchAndLoadSubtitles(
   videoEl: HTMLVideoElement,
   torrentName: string
-): Promise<void> {
+): Promise<boolean> {
   try {
     const res = await fetch(`/api/subtitles?q=${encodeURIComponent(torrentName)}&lang=eng`);
-    if (!res.ok) return;
+    if (!res.ok) return false;
     const results: { downloadLink: string; fileName: string }[] = await res.json();
-    if (!results.length) return;
+    if (!results.length) return false;
 
-    const best = results[0];
-    const vttRes = await fetch(`/api/subtitles/vtt?url=${encodeURIComponent(best.downloadLink)}`);
-    if (!vttRes.ok) return;
+    const vttRes = await fetch(`/api/subtitles/vtt?url=${encodeURIComponent(results[0].downloadLink)}`);
+    if (!vttRes.ok) return false;
 
     const vttText = await vttRes.text();
     const blob = new Blob([vttText], { type: "text/vtt" });
     const blobUrl = URL.createObjectURL(blob);
 
-    // Remove old subtitle tracks
     Array.from(videoEl.querySelectorAll("track[data-roomix]")).forEach((t) => t.remove());
 
     const track = document.createElement("track");
@@ -45,13 +43,16 @@ async function searchAndLoadSubtitles(
     track.default = true;
     videoEl.appendChild(track);
 
-    // Enable the track
-    if (videoEl.textTracks.length > 0) {
-      const tt = Array.from(videoEl.textTracks).find((t) => t.label === "English (auto)");
-      if (tt) tt.mode = "showing";
-    }
+    // Give browser a tick to register the track then enable it
+    setTimeout(() => {
+      Array.from(videoEl.textTracks).forEach((t) => {
+        if (t.label === "English (auto)") t.mode = "showing";
+      });
+    }, 200);
+
+    return true;
   } catch {
-    // Subtitle search is best-effort, don't error out
+    return false;
   }
 }
 
@@ -69,7 +70,7 @@ export function VideoPlayer() {
   const [subtitleActive, setSubtitleActive] = useState(false);
   const [hasSubtitles, setHasSubtitles] = useState(false);
 
-  // Setup WebTorrent or direct URL
+  // ── Media loading ────────────────────────────────────────
   useEffect(() => {
     if (!state?.currentMedia) return;
 
@@ -80,13 +81,10 @@ export function VideoPlayer() {
     setIsLoading(true);
     setHasSubtitles(false);
     setSubtitleActive(false);
-
-    // Remove old subtitle tracks
     Array.from(video.querySelectorAll("track[data-roomix]")).forEach((t) => t.remove());
 
     if (mediaUrl.startsWith("magnet:")) {
       if (!wtClient) wtClient = new WebTorrent();
-
       wtClient.add(mediaUrl, (torrent: any) => {
         const file = torrent.files.find((f: any) =>
           f.name.endsWith(".mp4") || f.name.endsWith(".mkv") || f.name.endsWith(".webm")
@@ -94,13 +92,10 @@ export function VideoPlayer() {
         if (file) {
           file.renderTo(video);
           setIsLoading(false);
-
-          // Auto-search subtitles using the torrent name
           const searchName = torrent.name || file.name.replace(/\.[^.]+$/, "");
-          searchAndLoadSubtitles(video, searchName).then(() => {
-            const hasSub = video.querySelectorAll("track[data-roomix]").length > 0;
-            setHasSubtitles(hasSub);
-            if (hasSub) setSubtitleActive(true);
+          searchAndLoadSubtitles(video, searchName).then((found) => {
+            setHasSubtitles(found);
+            if (found) setSubtitleActive(true);
           });
         }
       });
@@ -117,42 +112,65 @@ export function VideoPlayer() {
     };
   }, [state?.currentMedia]);
 
-  // Sync play/pause/seek from server
+  // ── Play / pause / seek sync from server state ───────────
   useEffect(() => {
-    if (!videoRef.current || !state) return;
+    const video = videoRef.current;
+    if (!video || !state) return;
 
-    if (state.isPlaying && videoRef.current.paused) {
-      videoRef.current.play().catch(() => null);
-      setIsPlayingLocal(true);
-    } else if (!state.isPlaying && !videoRef.current.paused) {
-      videoRef.current.pause();
-      setIsPlayingLocal(false);
+    if (state.isPlaying && video.paused) {
+      video.play().catch(() => null);
+    } else if (!state.isPlaying && !video.paused) {
+      video.pause();
     }
 
-    if (Math.abs(videoRef.current.currentTime - state.currentTimestamp) > 2) {
-      videoRef.current.currentTime = state.currentTimestamp;
+    // Correct drift > 1 second
+    if (Math.abs(video.currentTime - state.currentTimestamp) > 1) {
+      video.currentTime = state.currentTimestamp;
     }
   }, [state?.isPlaying, state?.currentTimestamp]);
 
-  // Subtitle track toggle
+  // ── Host heartbeat: broadcast current position every 5 s ─
+  useEffect(() => {
+    if (!socket || !state?.currentMedia) return;
+
+    const isController =
+      state.controlMode === "shared" || socket.id === state.hostId;
+    if (!isController) return;
+
+    const id = setInterval(() => {
+      const video = videoRef.current;
+      if (!video) return;
+      socket.emit("sync-heartbeat", {
+        roomId,
+        timestamp: video.currentTime,
+        isPlaying: !video.paused,
+      });
+    }, 5000);
+
+    return () => clearInterval(id);
+  }, [socket, roomId, state?.hostId, state?.controlMode, state?.currentMedia]);
+
+  // ── Subtitle toggle ──────────────────────────────────────
   const toggleSubtitles = useCallback(() => {
     const video = videoRef.current;
     if (!video) return;
-    const tracks = Array.from(video.textTracks);
     const next = !subtitleActive;
-    tracks.forEach((t) => {
+    Array.from(video.textTracks).forEach((t) => {
       t.mode = next ? "showing" : "hidden";
     });
     setSubtitleActive(next);
   }, [subtitleActive]);
 
+  // ── Controls ─────────────────────────────────────────────
   const togglePlay = () => {
     if (!socket || !state) return;
     if (state.controlMode === "host" && socket.id !== state.hostId) return;
+    const video = videoRef.current;
+    if (!video) return;
     if (isPlayingLocal) {
-      socket.emit("media-pause", { roomId, timestamp: currentTime });
+      socket.emit("media-pause", { roomId, timestamp: video.currentTime });
     } else {
-      socket.emit("media-play", { roomId, timestamp: currentTime });
+      socket.emit("media-play", { roomId, timestamp: video.currentTime });
     }
   };
 
@@ -206,7 +224,6 @@ export function VideoPlayer() {
 
           {/* Controls overlay */}
           <div className="absolute bottom-0 left-0 right-0 px-4 pt-8 pb-3 bg-gradient-to-t from-black/90 via-black/40 to-transparent opacity-0 group-hover:opacity-100 transition-opacity flex flex-col gap-2 z-20">
-            {/* Seek bar */}
             <div className="flex items-center gap-2">
               <span className="text-xs font-mono text-white/80">{formatTime(currentTime)}</span>
               <Slider
@@ -219,7 +236,6 @@ export function VideoPlayer() {
               <span className="text-xs font-mono text-white/60">{formatTime(duration)}</span>
             </div>
 
-            {/* Button row */}
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-1">
                 <Button variant="ghost" size="icon" onClick={togglePlay} className="text-white hover:bg-white/20 h-8 w-8">
@@ -246,25 +262,29 @@ export function VideoPlayer() {
               </div>
 
               <div className="flex items-center gap-1">
-                <Button variant="ghost" size="icon" onClick={handleResync} className="text-white hover:bg-white/20 h-8 w-8">
-                  <Tooltip>
-                    <TooltipTrigger asChild>
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <Button variant="ghost" size="icon" onClick={handleResync} className="text-white hover:bg-white/20 h-8 w-8">
                       <RotateCcw className="w-4 h-4" />
-                    </TooltipTrigger>
-                    <TooltipContent>Sync</TooltipContent>
-                  </Tooltip>
-                </Button>
+                    </Button>
+                  </TooltipTrigger>
+                  <TooltipContent>Force sync to host</TooltipContent>
+                </Tooltip>
 
                 {hasSubtitles && (
-                  <Button
-                    variant="ghost"
-                    size="icon"
-                    onClick={toggleSubtitles}
-                    className={`h-8 w-8 ${subtitleActive ? "text-primary" : "text-white/50"} hover:bg-white/20`}
-                    title={subtitleActive ? "Hide subtitles" : "Show subtitles"}
-                  >
-                    <Subtitles className="w-4 h-4" />
-                  </Button>
+                  <Tooltip>
+                    <TooltipTrigger asChild>
+                      <Button
+                        variant="ghost"
+                        size="icon"
+                        onClick={toggleSubtitles}
+                        className={`h-8 w-8 hover:bg-white/20 ${subtitleActive ? "text-primary" : "text-white/50"}`}
+                      >
+                        <Subtitles className="w-4 h-4" />
+                      </Button>
+                    </TooltipTrigger>
+                    <TooltipContent>{subtitleActive ? "Hide subtitles" : "Show subtitles"}</TooltipContent>
+                  </Tooltip>
                 )}
 
                 <Button variant="ghost" size="icon" onClick={toggleFullscreen} className="text-white hover:bg-white/20 h-8 w-8">

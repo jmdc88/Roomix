@@ -30,67 +30,87 @@ export function attachSocketServer(httpServer: HttpServer): SocketServer {
     logger.info({ socketId: socket.id }, "Socket connected");
 
     let currentRoomId: string | null = null;
-    let currentUserId: string | null = null;
 
-    socket.on("join-room", ({ roomId, username, peerId }: { roomId: string; username: string; peerId: string }) => {
-      const room = getRoom(roomId);
-      if (!room) {
-        socket.emit("error", { message: "Room not found" });
-        return;
-      }
-
-      if (room.isLocked) {
-        socket.emit("error", { message: "Room is locked" });
-        return;
-      }
-
-      const userId = socket.id;
-      currentRoomId = roomId;
-      currentUserId = userId;
-
-      const user: RoomUser = {
-        id: userId,
-        username: username || `Guest${Math.floor(Math.random() * 9999)}`,
+    socket.on(
+      "join-room",
+      ({
+        roomId,
+        username,
+        avatarId,
         peerId,
-        isMuted: false,
-        isCameraOn: false,
-        isHost: false,
-        socketId: socket.id,
-      };
+      }: {
+        roomId: string;
+        username: string;
+        avatarId: number;
+        peerId: string;
+      }) => {
+        const room = getRoom(roomId);
+        if (!room) {
+          socket.emit("error", { message: "Room not found" });
+          return;
+        }
 
-      addUserToRoom(room, user);
-      socket.join(roomId);
+        if (room.isLocked) {
+          socket.emit("error", { message: "Room is locked" });
+          return;
+        }
 
-      logger.info({ roomId, userId, username: user.username }, "User joined room");
+        const userId = socket.id;
+        currentRoomId = roomId;
 
-      // Send full room state to joining user
-      socket.emit("room-state", {
-        room: getRoomPublic(room),
-        users: getRoomUsers(room).map((u) => ({ ...u, socketId: undefined })),
-        queue: room.queue,
-        currentMedia: room.currentMedia,
-        currentTitle: room.currentTitle,
-        currentTimestamp: room.currentTimestamp,
-        isPlaying: room.isPlaying,
-        controlMode: room.controlMode,
-        hostId: room.hostId,
-      });
+        const user: RoomUser = {
+          id: userId,
+          username: username || `Guest${Math.floor(Math.random() * 9999)}`,
+          avatarId: typeof avatarId === "number" ? avatarId : 0,
+          peerId,
+          isMuted: false,
+          isCameraOn: false,
+          isHost: false,
+          socketId: socket.id,
+        };
 
-      // Notify others
-      socket.to(roomId).emit("user-joined", {
-        user: { id: user.id, username: user.username, peerId: user.peerId, isMuted: false, isCameraOn: false, isHost: user.isHost },
-      });
+        addUserToRoom(room, user);
+        socket.join(roomId);
 
-      // System message
-      io.to(roomId).emit("chat-message", {
-        id: `sys-${Date.now()}`,
-        userId: "system",
-        username: "system",
-        message: `${user.username} joined the room`,
-        timestamp: new Date().toISOString(),
-        isSystem: true,
-      });
-    });
+        logger.info({ roomId, userId, username: user.username }, "User joined room");
+
+        // Send full room state to joining user
+        socket.emit("room-state", {
+          room: getRoomPublic(room),
+          users: getRoomUsers(room).map((u) => ({ ...u, socketId: undefined })),
+          queue: room.queue,
+          currentMedia: room.currentMedia,
+          currentTitle: room.currentTitle,
+          currentTimestamp: room.currentTimestamp,
+          isPlaying: room.isPlaying,
+          controlMode: room.controlMode,
+          hostId: room.hostId,
+        });
+
+        // Notify others
+        socket.to(roomId).emit("user-joined", {
+          user: {
+            id: user.id,
+            username: user.username,
+            avatarId: user.avatarId,
+            peerId: user.peerId,
+            isMuted: false,
+            isCameraOn: false,
+            isHost: user.isHost,
+          },
+        });
+
+        // System message
+        io.to(roomId).emit("chat-message", {
+          id: `sys-${Date.now()}`,
+          userId: "system",
+          username: "system",
+          message: `${user.username} joined the room`,
+          timestamp: new Date().toISOString(),
+          isSystem: true,
+        });
+      }
+    );
 
     socket.on("leave-room", ({ roomId }: { roomId: string }) => {
       handleLeave(roomId);
@@ -138,13 +158,11 @@ export function attachSocketServer(httpServer: HttpServer): SocketServer {
       });
 
       currentRoomId = null;
-      currentUserId = null;
     }
 
     socket.on("send-message", ({ roomId, message }: { roomId: string; message: string }) => {
       const room = getRoom(roomId);
       if (!room) return;
-
       const user = getUserBySocketId(room, socket.id);
       if (!user) return;
 
@@ -182,7 +200,8 @@ export function attachSocketServer(httpServer: HttpServer): SocketServer {
       });
     });
 
-    // Playback controls
+    // ── Playback controls ────────────────────────────────────
+
     function canControl(room: ReturnType<typeof getRoom>): boolean {
       if (!room) return false;
       const user = getUserBySocketId(room, socket.id);
@@ -197,7 +216,9 @@ export function attachSocketServer(httpServer: HttpServer): SocketServer {
       if (!room || !canControl(room)) return;
       room.isPlaying = true;
       room.currentTimestamp = timestamp;
-      socket.to(roomId).emit("playback-play", { timestamp });
+      room.lastSyncAt = Date.now();
+      // Broadcast to ALL (including sender so sender's state stays consistent)
+      io.to(roomId).emit("playback-play", { timestamp });
     });
 
     socket.on("media-pause", ({ roomId, timestamp }: { roomId: string; timestamp: number }) => {
@@ -205,14 +226,16 @@ export function attachSocketServer(httpServer: HttpServer): SocketServer {
       if (!room || !canControl(room)) return;
       room.isPlaying = false;
       room.currentTimestamp = timestamp;
-      socket.to(roomId).emit("playback-pause", { timestamp });
+      room.lastSyncAt = Date.now();
+      io.to(roomId).emit("playback-pause", { timestamp });
     });
 
     socket.on("media-seek", ({ roomId, timestamp }: { roomId: string; timestamp: number }) => {
       const room = getRoom(roomId);
       if (!room || !canControl(room)) return;
       room.currentTimestamp = timestamp;
-      socket.to(roomId).emit("playback-seek", { timestamp });
+      room.lastSyncAt = Date.now();
+      io.to(roomId).emit("playback-seek", { timestamp });
     });
 
     socket.on("media-skip", ({ roomId }: { roomId: string }) => {
@@ -244,7 +267,6 @@ export function attachSocketServer(httpServer: HttpServer): SocketServer {
       const item = { url, title: title || url, addedBy: user.username };
 
       if (!room.currentMedia) {
-        // Auto-play first item
         room.currentMedia = item.url;
         room.currentTitle = item.title;
         room.currentTimestamp = 0;
@@ -273,11 +295,48 @@ export function attachSocketServer(httpServer: HttpServer): SocketServer {
       });
     });
 
-    // Vote system
+    // ── Auto-sync heartbeat ──────────────────────────────────
+    // The host (or controller in shared mode) sends their real current
+    // timestamp every 5 s. The server relays it to everyone else so
+    // all clients stay within 1 s of each other automatically.
+    socket.on(
+      "sync-heartbeat",
+      ({
+        roomId,
+        timestamp,
+        isPlaying,
+      }: {
+        roomId: string;
+        timestamp: number;
+        isPlaying: boolean;
+      }) => {
+        const room = getRoom(roomId);
+        if (!room) return;
+
+        const user = getUserBySocketId(room, socket.id);
+        if (!user) return;
+
+        // Only the host can drive heartbeats in host mode; anyone can in shared mode
+        const isAuthorised =
+          room.controlMode === "shared" || user.isHost;
+        if (!isAuthorised) return;
+
+        // Update server state so new joiners get the right position
+        room.currentTimestamp = timestamp;
+        room.isPlaying = isPlaying;
+        room.lastSyncAt = Date.now();
+
+        // Broadcast to all OTHER clients
+        socket.to(roomId).emit("playback-sync", { timestamp, isPlaying });
+      }
+    );
+
+    // ── Vote system ──────────────────────────────────────────
+
     socket.on("vote-start", ({ roomId, action }: { roomId: string; action: "pause" | "skip" | "sync" }) => {
       const room = getRoom(roomId);
       if (!room || room.controlMode !== "vote") return;
-      if (room.vote) return; // vote already in progress
+      if (room.vote) return;
 
       const user = getUserBySocketId(room, socket.id);
       if (!user) return;
@@ -285,18 +344,6 @@ export function attachSocketServer(httpServer: HttpServer): SocketServer {
       const vote = startVote(room, action, user.id);
       const total = room.users.size;
 
-      const sendUpdate = () => {
-        if (!room.vote) return;
-        io.to(roomId).emit("vote-update", {
-          action: room.vote.action,
-          yes: room.vote.yes.size,
-          no: room.vote.no.size,
-          total,
-          timeLeft: 0,
-        });
-      };
-
-      // Broadcast vote started
       io.to(roomId).emit("vote-update", {
         action,
         yes: vote.yes.size,
@@ -305,14 +352,12 @@ export function attachSocketServer(httpServer: HttpServer): SocketServer {
         timeLeft: Math.ceil(VOTE_DURATION_MS / 1000),
       });
 
-      // Auto-resolve after timeout
       vote.timer = setTimeout(() => {
         const result = checkVoteResult(room);
         const passed = result === true;
         io.to(roomId).emit("vote-result", { action, passed });
         if (passed) applyVoteAction(room, action, roomId);
         clearVote(room);
-        sendUpdate();
       }, VOTE_DURATION_MS);
 
       room.vote = vote;
@@ -367,7 +412,8 @@ export function attachSocketServer(httpServer: HttpServer): SocketServer {
       }
     }
 
-    // Host-only controls
+    // ── Host-only controls ───────────────────────────────────
+
     socket.on("set-control-mode", ({ roomId, mode }: { roomId: string; mode: "host" | "shared" | "vote" }) => {
       const room = getRoom(roomId);
       if (!room) return;
