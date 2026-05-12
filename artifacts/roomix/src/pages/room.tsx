@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useParams, useLocation } from "wouter";
 import { useGetRoom, getGetRoomQueryKey } from "@workspace/api-client-react";
 import { RoomProvider, useRoomContext } from "@/contexts/RoomContext";
@@ -6,17 +6,57 @@ import { UsernameModal } from "@/components/room/UsernameModal";
 import { Sidebar } from "@/components/room/Sidebar";
 import { VideoPlayer } from "@/components/room/VideoPlayer";
 import { ChatPanel } from "@/components/room/ChatPanel";
-import { QueuePanel } from "@/components/room/QueuePanel";
 import { VoteModal } from "@/components/room/VoteModal";
 import { WebcamGrid } from "@/components/room/WebcamGrid";
-import { Mic, MicOff, Video, VideoOff, LogOut, Loader2 } from "lucide-react";
+import { Mic, MicOff, Video, VideoOff, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 
+const MIN_VIDEO_PX = 120;
+const MIN_CHAT_PX = 80;
+
 function RoomLayout() {
-  const { username, setUsername, state, socket, roomId, localStream, setLocalStream } = useRoomContext();
-  const [, setLocation] = useLocation();
+  const { username, setUsername, state, socket, roomId, localStream, setLocalStream } =
+    useRoomContext();
   const [micEnabled, setMicEnabled] = useState(false);
   const [camEnabled, setCamEnabled] = useState(false);
+
+  // Resizable split between video and chat
+  const containerRef = useRef<HTMLDivElement>(null);
+  const [videoFraction, setVideoFraction] = useState(0.58);
+  const isDragging = useRef(false);
+
+  const onMouseMove = useCallback((e: MouseEvent) => {
+    if (!isDragging.current || !containerRef.current) return;
+    const rect = containerRef.current.getBoundingClientRect();
+    const totalH = rect.height;
+    const newVideoH = e.clientY - rect.top;
+    const clampedFrac = Math.max(
+      (MIN_VIDEO_PX) / totalH,
+      Math.min((totalH - MIN_CHAT_PX) / totalH, newVideoH / totalH)
+    );
+    setVideoFraction(clampedFrac);
+  }, []);
+
+  const onMouseUp = useCallback(() => {
+    isDragging.current = false;
+    document.body.style.cursor = "";
+    document.body.style.userSelect = "";
+  }, []);
+
+  useEffect(() => {
+    window.addEventListener("mousemove", onMouseMove);
+    window.addEventListener("mouseup", onMouseUp);
+    return () => {
+      window.removeEventListener("mousemove", onMouseMove);
+      window.removeEventListener("mouseup", onMouseUp);
+    };
+  }, [onMouseMove, onMouseUp]);
+
+  const startResize = () => {
+    isDragging.current = true;
+    document.body.style.cursor = "row-resize";
+    document.body.style.userSelect = "none";
+  };
 
   // Initialize media devices when toggled
   useEffect(() => {
@@ -25,30 +65,22 @@ function RoomLayout() {
         try {
           const stream = await navigator.mediaDevices.getUserMedia({
             video: camEnabled,
-            audio: micEnabled
+            audio: micEnabled,
           });
           setLocalStream(stream);
-        } catch (err) {
-          console.error("Failed to get media", err);
-          // Revert toggles if failed
+        } catch {
           setMicEnabled(false);
           setCamEnabled(false);
         }
       } else {
         if (localStream) {
-          localStream.getTracks().forEach(track => track.stop());
+          localStream.getTracks().forEach((track) => track.stop());
           setLocalStream(null);
         }
       }
     }
     updateMedia();
   }, [micEnabled, camEnabled]);
-
-  const handleLeave = () => {
-    if (socket) socket.emit('leave-room', { roomId });
-    if (localStream) localStream.getTracks().forEach(track => track.stop());
-    setLocation('/');
-  };
 
   if (!username) {
     return <UsernameModal onSubmit={setUsername} />;
@@ -59,7 +91,7 @@ function RoomLayout() {
       <div className="flex h-[100dvh] items-center justify-center bg-background">
         <div className="flex flex-col items-center gap-4">
           <Loader2 className="w-8 h-8 animate-spin text-primary" />
-          <p className="text-muted-foreground">Connecting to room...</p>
+          <p className="text-muted-foreground">🎬 Connecting to room...</p>
         </div>
       </div>
     );
@@ -68,47 +100,58 @@ function RoomLayout() {
   return (
     <div className="flex h-[100dvh] w-full bg-background text-foreground overflow-hidden">
       <Sidebar />
-      
-      <div className="flex-1 flex flex-col min-w-0">
-        <div className="p-4 flex-none bg-black">
+
+      {/* Main column: video + resizable chat */}
+      <div ref={containerRef} className="flex-1 flex flex-col min-w-0 relative">
+        {/* Video area */}
+        <div
+          className="flex-none bg-black overflow-hidden"
+          style={{ height: `${videoFraction * 100}%` }}
+        >
           <VideoPlayer />
         </div>
-        <div className="flex-1 min-h-0 bg-background">
+
+        {/* Drag handle */}
+        <div
+          onMouseDown={startResize}
+          className="h-[5px] bg-border hover:bg-primary/60 cursor-row-resize transition-colors shrink-0 flex items-center justify-center group"
+          title="Drag to resize"
+        >
+          <div className="w-12 h-[3px] rounded-full bg-muted-foreground/30 group-hover:bg-primary/70 transition-colors" />
+        </div>
+
+        {/* Chat area */}
+        <div className="flex-1 min-h-0">
           <ChatPanel />
         </div>
       </div>
 
-      <QueuePanel />
-
       {/* Floating Webcams */}
       <WebcamGrid />
 
-      {/* Floating Bottom Control Bar */}
+      {/* Floating bottom media bar */}
       <div className="absolute bottom-6 left-1/2 -translate-x-1/2 bg-card/80 backdrop-blur-md border border-border rounded-full p-2 flex items-center gap-2 shadow-xl z-40">
-        <Button 
-          variant="ghost" 
-          size="icon" 
-          className={`rounded-full h-12 w-12 ${micEnabled ? 'bg-primary/20 text-primary' : 'bg-muted text-muted-foreground'}`}
+        <Button
+          variant="ghost"
+          size="icon"
+          className={`rounded-full h-11 w-11 ${
+            micEnabled ? "bg-primary/20 text-primary" : "bg-muted text-muted-foreground"
+          }`}
           onClick={() => setMicEnabled(!micEnabled)}
+          title={micEnabled ? "🎙️ Mute mic" : "🎙️ Unmute mic"}
         >
-          {micEnabled ? <Mic className="w-5 h-5" /> : <MicOff className="w-5 h-5" />}
+          {micEnabled ? <Mic className="w-4 h-4" /> : <MicOff className="w-4 h-4" />}
         </Button>
-        <Button 
-          variant="ghost" 
-          size="icon" 
-          className={`rounded-full h-12 w-12 ${camEnabled ? 'bg-primary/20 text-primary' : 'bg-muted text-muted-foreground'}`}
+        <Button
+          variant="ghost"
+          size="icon"
+          className={`rounded-full h-11 w-11 ${
+            camEnabled ? "bg-primary/20 text-primary" : "bg-muted text-muted-foreground"
+          }`}
           onClick={() => setCamEnabled(!camEnabled)}
+          title={camEnabled ? "📷 Turn off camera" : "📷 Turn on camera"}
         >
-          {camEnabled ? <Video className="w-5 h-5" /> : <VideoOff className="w-5 h-5" />}
-        </Button>
-        <div className="w-px h-8 bg-border mx-2" />
-        <Button 
-          variant="destructive" 
-          size="icon" 
-          className="rounded-full h-12 w-12 no-default-hover-elevate"
-          onClick={handleLeave}
-        >
-          <LogOut className="w-5 h-5" />
+          {camEnabled ? <Video className="w-4 h-4" /> : <VideoOff className="w-4 h-4" />}
         </Button>
       </div>
 
@@ -123,8 +166,8 @@ export default function Room() {
   const { data: roomData, isLoading, isError } = useGetRoom(roomId, {
     query: {
       enabled: !!roomId,
-      queryKey: getGetRoomQueryKey(roomId)
-    }
+      queryKey: getGetRoomQueryKey(roomId),
+    },
   });
 
   if (isLoading) {
@@ -139,9 +182,11 @@ export default function Room() {
     return (
       <div className="flex h-screen items-center justify-center bg-background">
         <div className="text-center space-y-4">
-          <h1 className="text-4xl font-bold">Room not found</h1>
-          <p className="text-muted-foreground">The room you're looking for doesn't exist or has expired.</p>
-          <Button onClick={() => window.location.href = '/'}>Return Home</Button>
+          <h1 className="text-4xl font-bold">😕 Room not found</h1>
+          <p className="text-muted-foreground">
+            The room you&apos;re looking for doesn&apos;t exist or has expired.
+          </p>
+          <Button onClick={() => (window.location.href = "/")}>🏠 Return Home</Button>
         </div>
       </div>
     );
