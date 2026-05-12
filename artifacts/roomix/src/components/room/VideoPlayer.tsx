@@ -1,8 +1,9 @@
-import { useState, useRef, useEffect } from "react";
+import { useState, useRef, useEffect, useCallback } from "react";
 import { useRoomContext } from "@/contexts/RoomContext";
-import { Play, Pause, Volume2, VolumeX, Maximize, Loader2, RotateCcw } from "lucide-react";
+import { Play, Pause, Volume2, VolumeX, Maximize, Loader2, RotateCcw, Subtitles } from "lucide-react";
 import { Slider } from "@/components/ui/slider";
 import { Button } from "@/components/ui/button";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 
 declare const WebTorrent: any;
 let wtClient: any = null;
@@ -14,38 +15,93 @@ function formatTime(seconds: number) {
   return `${m}:${s.toString().padStart(2, "0")}`;
 }
 
+async function searchAndLoadSubtitles(
+  videoEl: HTMLVideoElement,
+  torrentName: string
+): Promise<void> {
+  try {
+    const res = await fetch(`/api/subtitles?q=${encodeURIComponent(torrentName)}&lang=eng`);
+    if (!res.ok) return;
+    const results: { downloadLink: string; fileName: string }[] = await res.json();
+    if (!results.length) return;
+
+    const best = results[0];
+    const vttRes = await fetch(`/api/subtitles/vtt?url=${encodeURIComponent(best.downloadLink)}`);
+    if (!vttRes.ok) return;
+
+    const vttText = await vttRes.text();
+    const blob = new Blob([vttText], { type: "text/vtt" });
+    const blobUrl = URL.createObjectURL(blob);
+
+    // Remove old subtitle tracks
+    Array.from(videoEl.querySelectorAll("track[data-roomix]")).forEach((t) => t.remove());
+
+    const track = document.createElement("track");
+    track.setAttribute("data-roomix", "subtitle");
+    track.kind = "subtitles";
+    track.srclang = "en";
+    track.label = "English (auto)";
+    track.src = blobUrl;
+    track.default = true;
+    videoEl.appendChild(track);
+
+    // Enable the track
+    if (videoEl.textTracks.length > 0) {
+      const tt = Array.from(videoEl.textTracks).find((t) => t.label === "English (auto)");
+      if (tt) tt.mode = "showing";
+    }
+  } catch {
+    // Subtitle search is best-effort, don't error out
+  }
+}
+
 export function VideoPlayer() {
   const { state, socket, roomId } = useRoomContext();
   const videoRef = useRef<HTMLVideoElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
-  
+
   const [isPlayingLocal, setIsPlayingLocal] = useState(false);
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(0);
   const [volume, setVolume] = useState(1);
   const [isMuted, setIsMuted] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
+  const [subtitleActive, setSubtitleActive] = useState(false);
+  const [hasSubtitles, setHasSubtitles] = useState(false);
 
-  // Setup WebTorrent if needed
+  // Setup WebTorrent or direct URL
   useEffect(() => {
     if (!state?.currentMedia) return;
-    
+
     const mediaUrl = state.currentMedia;
     const video = videoRef.current;
     if (!video) return;
 
     setIsLoading(true);
+    setHasSubtitles(false);
+    setSubtitleActive(false);
+
+    // Remove old subtitle tracks
+    Array.from(video.querySelectorAll("track[data-roomix]")).forEach((t) => t.remove());
 
     if (mediaUrl.startsWith("magnet:")) {
       if (!wtClient) wtClient = new WebTorrent();
-      
+
       wtClient.add(mediaUrl, (torrent: any) => {
-        const file = torrent.files.find((f: any) => 
+        const file = torrent.files.find((f: any) =>
           f.name.endsWith(".mp4") || f.name.endsWith(".mkv") || f.name.endsWith(".webm")
         );
         if (file) {
           file.renderTo(video);
           setIsLoading(false);
+
+          // Auto-search subtitles using the torrent name
+          const searchName = torrent.name || file.name.replace(/\.[^.]+$/, "");
+          searchAndLoadSubtitles(video, searchName).then(() => {
+            const hasSub = video.querySelectorAll("track[data-roomix]").length > 0;
+            setHasSubtitles(hasSub);
+            if (hasSub) setSubtitleActive(true);
+          });
         }
       });
     } else {
@@ -61,44 +117,49 @@ export function VideoPlayer() {
     };
   }, [state?.currentMedia]);
 
-  // Sync state from server
+  // Sync play/pause/seek from server
   useEffect(() => {
     if (!videoRef.current || !state) return;
-    
-    // Play/Pause sync
+
     if (state.isPlaying && videoRef.current.paused) {
-      videoRef.current.play().catch(console.error);
+      videoRef.current.play().catch(() => null);
       setIsPlayingLocal(true);
     } else if (!state.isPlaying && !videoRef.current.paused) {
       videoRef.current.pause();
       setIsPlayingLocal(false);
     }
 
-    // Time sync if drift is > 2 seconds
     if (Math.abs(videoRef.current.currentTime - state.currentTimestamp) > 2) {
       videoRef.current.currentTime = state.currentTimestamp;
     }
   }, [state?.isPlaying, state?.currentTimestamp]);
 
+  // Subtitle track toggle
+  const toggleSubtitles = useCallback(() => {
+    const video = videoRef.current;
+    if (!video) return;
+    const tracks = Array.from(video.textTracks);
+    const next = !subtitleActive;
+    tracks.forEach((t) => {
+      t.mode = next ? "showing" : "hidden";
+    });
+    setSubtitleActive(next);
+  }, [subtitleActive]);
+
   const togglePlay = () => {
     if (!socket || !state) return;
-    
-    // Check permissions
-    if (state.controlMode === 'host' && socket.id !== state.hostId) return;
-
+    if (state.controlMode === "host" && socket.id !== state.hostId) return;
     if (isPlayingLocal) {
-      socket.emit('media-pause', { roomId, timestamp: currentTime });
+      socket.emit("media-pause", { roomId, timestamp: currentTime });
     } else {
-      socket.emit('media-play', { roomId, timestamp: currentTime });
+      socket.emit("media-play", { roomId, timestamp: currentTime });
     }
   };
 
   const handleSeek = (value: number[]) => {
     if (!socket || !state) return;
-    if (state.controlMode === 'host' && socket.id !== state.hostId) return;
-
-    const time = value[0];
-    socket.emit('media-seek', { roomId, timestamp: time });
+    if (state.controlMode === "host" && socket.id !== state.hostId) return;
+    socket.emit("media-seek", { roomId, timestamp: value[0] });
   };
 
   const toggleFullscreen = () => {
@@ -112,15 +173,18 @@ export function VideoPlayer() {
 
   const handleResync = () => {
     if (!socket) return;
-    socket.emit('resync-request', { roomId });
+    socket.emit("resync-request", { roomId });
   };
 
   return (
-    <div ref={containerRef} className="relative w-full aspect-video bg-black rounded-lg overflow-hidden group flex flex-col justify-center items-center">
+    <div
+      ref={containerRef}
+      className="relative w-full h-full bg-black overflow-hidden group flex flex-col justify-center items-center"
+    >
       {!state?.currentMedia ? (
         <div className="flex flex-col items-center text-muted-foreground">
-          <Play className="w-12 h-12 mb-4 opacity-50" />
-          <p>Add media to start watching</p>
+          <Play className="w-12 h-12 mb-4 opacity-30" />
+          <p className="text-sm">Add media to start watching</p>
         </div>
       ) : (
         <>
@@ -141,9 +205,10 @@ export function VideoPlayer() {
           )}
 
           {/* Controls overlay */}
-          <div className="absolute bottom-0 left-0 right-0 p-4 bg-gradient-to-t from-black/90 via-black/40 to-transparent opacity-0 group-hover:opacity-100 transition-opacity flex flex-col gap-2 z-20">
+          <div className="absolute bottom-0 left-0 right-0 px-4 pt-8 pb-3 bg-gradient-to-t from-black/90 via-black/40 to-transparent opacity-0 group-hover:opacity-100 transition-opacity flex flex-col gap-2 z-20">
+            {/* Seek bar */}
             <div className="flex items-center gap-2">
-              <span className="text-xs font-mono">{formatTime(currentTime)}</span>
+              <span className="text-xs font-mono text-white/80">{formatTime(currentTime)}</span>
               <Slider
                 value={[currentTime]}
                 max={duration || 100}
@@ -151,39 +216,59 @@ export function VideoPlayer() {
                 onValueChange={handleSeek}
                 className="flex-1 cursor-pointer"
               />
-              <span className="text-xs font-mono text-muted-foreground">{formatTime(duration)}</span>
+              <span className="text-xs font-mono text-white/60">{formatTime(duration)}</span>
             </div>
-            
+
+            {/* Button row */}
             <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <Button variant="ghost" size="icon" onClick={togglePlay} className="text-white hover:bg-white/20">
-                  {isPlayingLocal ? <Pause className="w-5 h-5" /> : <Play className="w-5 h-5" />}
+              <div className="flex items-center gap-1">
+                <Button variant="ghost" size="icon" onClick={togglePlay} className="text-white hover:bg-white/20 h-8 w-8">
+                  {isPlayingLocal ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4" />}
                 </Button>
-                
-                <div className="flex items-center gap-2 group/volume w-32">
-                  <Button variant="ghost" size="icon" onClick={() => setIsMuted(!isMuted)} className="text-white hover:bg-white/20">
-                    {isMuted || volume === 0 ? <VolumeX className="w-5 h-5" /> : <Volume2 className="w-5 h-5" />}
+
+                <div className="flex items-center gap-1 group/vol">
+                  <Button variant="ghost" size="icon" onClick={() => setIsMuted(!isMuted)} className="text-white hover:bg-white/20 h-8 w-8">
+                    {isMuted || volume === 0 ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
                   </Button>
-                  <Slider
-                    value={[isMuted ? 0 : volume]}
-                    max={1}
-                    step={0.01}
-                    onValueChange={(v) => {
-                      setVolume(v[0]);
-                      if (videoRef.current) videoRef.current.volume = v[0];
-                    }}
-                    className="w-0 opacity-0 group-hover/volume:w-20 group-hover/volume:opacity-100 transition-all"
-                  />
+                  <div className="w-0 overflow-hidden group-hover/vol:w-20 transition-all duration-200">
+                    <Slider
+                      value={[isMuted ? 0 : volume]}
+                      max={1}
+                      step={0.01}
+                      onValueChange={(v) => {
+                        setVolume(v[0]);
+                        if (videoRef.current) videoRef.current.volume = v[0];
+                      }}
+                      className="w-20"
+                    />
+                  </div>
                 </div>
               </div>
 
-              <div className="flex items-center gap-2">
-                <Button variant="ghost" size="sm" onClick={handleResync} className="text-white hover:bg-white/20 h-9">
-                  <RotateCcw className="w-4 h-4 mr-2" />
-                  Sync
+              <div className="flex items-center gap-1">
+                <Button variant="ghost" size="icon" onClick={handleResync} className="text-white hover:bg-white/20 h-8 w-8">
+                  <Tooltip>
+                    <TooltipTrigger asChild>
+                      <RotateCcw className="w-4 h-4" />
+                    </TooltipTrigger>
+                    <TooltipContent>Sync</TooltipContent>
+                  </Tooltip>
                 </Button>
-                <Button variant="ghost" size="icon" onClick={toggleFullscreen} className="text-white hover:bg-white/20">
-                  <Maximize className="w-5 h-5" />
+
+                {hasSubtitles && (
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    onClick={toggleSubtitles}
+                    className={`h-8 w-8 ${subtitleActive ? "text-primary" : "text-white/50"} hover:bg-white/20`}
+                    title={subtitleActive ? "Hide subtitles" : "Show subtitles"}
+                  >
+                    <Subtitles className="w-4 h-4" />
+                  </Button>
+                )}
+
+                <Button variant="ghost" size="icon" onClick={toggleFullscreen} className="text-white hover:bg-white/20 h-8 w-8">
+                  <Maximize className="w-4 h-4" />
                 </Button>
               </div>
             </div>

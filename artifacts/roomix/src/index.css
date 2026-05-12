@@ -60,19 +60,69 @@
   --radius-xl: calc(var(--radius) + 4px);
 }
 
+/* ── Light mode (default) ───────────────────────────────── */
 :root {
-  /* Dark mode only by default */
-  --button-outline: rgba(255,255,255, .10);
-  --badge-outline: rgba(255,255,255, .05);
+  --button-outline: rgba(0, 0, 0, 0.10);
+  --badge-outline: rgba(0, 0, 0, 0.06);
   --opaque-button-border-intensity: 9;
-  --elevate-1: rgba(255,255,255, .04);
-  --elevate-2: rgba(255,255,255, .09);
+  --elevate-1: rgba(0, 0, 0, 0.03);
+  --elevate-2: rgba(0, 0, 0, 0.06);
 
-  /* near-black (#0d0d0f) */
+  --background: 220 14% 97%;
+  --foreground: 240 7% 8%;
+
+  --border: 220 13% 88%;
+  --input: 220 13% 88%;
+  --ring: 258 90% 58%;
+
+  --card: 0 0% 100%;
+  --card-foreground: 240 7% 8%;
+  --card-border: 220 13% 88%;
+
+  --sidebar: 220 14% 94%;
+  --sidebar-foreground: 240 7% 8%;
+  --sidebar-border: 220 13% 88%;
+  --sidebar-primary: 258 90% 58%;
+  --sidebar-primary-foreground: 0 0% 100%;
+  --sidebar-accent: 220 13% 90%;
+  --sidebar-accent-foreground: 240 7% 8%;
+  --sidebar-ring: 258 90% 58%;
+
+  --popover: 0 0% 100%;
+  --popover-foreground: 240 7% 8%;
+  --popover-border: 220 13% 88%;
+
+  --primary: 258 90% 58%;
+  --primary-foreground: 0 0% 100%;
+
+  --secondary: 220 13% 92%;
+  --secondary-foreground: 240 7% 8%;
+
+  --muted: 220 13% 92%;
+  --muted-foreground: 240 4% 46%;
+
+  --accent: 220 13% 90%;
+  --accent-foreground: 240 7% 8%;
+
+  --destructive: 0 84% 60%;
+  --destructive-foreground: 0 0% 100%;
+
+  --app-font-sans: 'Inter', sans-serif;
+  --app-font-serif: Georgia, serif;
+  --app-font-mono: Menlo, monospace;
+  --radius: 0.75rem;
+}
+
+/* ── Dark mode ──────────────────────────────────────────── */
+.dark {
+  --button-outline: rgba(255, 255, 255, 0.10);
+  --badge-outline: rgba(255, 255, 255, 0.05);
+  --elevate-1: rgba(255, 255, 255, 0.04);
+  --elevate-2: rgba(255, 255, 255, 0.09);
+
   --background: 240 7% 5%;
   --foreground: 0 0% 100%;
 
-  /* dark gray (#1a1a1f) */
   --border: 240 9% 16%;
   --input: 240 9% 16%;
   --ring: 258 90% 66%;
@@ -94,7 +144,6 @@
   --popover-foreground: 0 0% 100%;
   --popover-border: 240 9% 16%;
 
-  /* Purple primary */
   --primary: 258 90% 66%;
   --primary-foreground: 0 0% 100%;
 
@@ -109,15 +158,6 @@
 
   --destructive: 0 84% 60%;
   --destructive-foreground: 0 0% 100%;
-
-  --app-font-sans: 'Inter', sans-serif;
-  --app-font-serif: Georgia, serif;
-  --app-font-mono: Menlo, monospace;
-  --radius: 0.75rem;
-}
-
-.dark {
-  /* Same as root since it's dark mode only */
 }
 
 @layer base {
