@@ -1,0 +1,637 @@
+Build a FULLY FUNCTIONAL full-stack web application called “Roomix” — a browser-based realtime social entertainment platform inspired by Discord, Teleparty, and Stremio.
+
+IMPORTANT:
+This must NOT be just a frontend UI mockup.
+
+Build a REAL working MVP with:
+
+* actual backend logic
+* realtime synchronization
+* working WebRTC voice/video
+* working Socket.IO communication
+* real WebTorrent integration
+* functioning room system
+* synchronized media playback
+
+The app must run immediately after:
+npm install
+npm run dev
+
+Do NOT use placeholders, fake data, or incomplete TODO sections.
+
+==================================================
+MAIN PRODUCT CONCEPT
+====================
+
+Roomix is a private browser-based entertainment room platform where friends can:
+
+* create instant rooms
+* invite friends with links
+* paste magnet links or media URLs
+* watch media together in sync
+* use webcam and microphone
+* chat in realtime
+
+Users provide their own media source.
+The platform does NOT provide movie catalogs or piracy indexing.
+
+==================================================
+VERY IMPORTANT DESIGN DIRECTION
+===============================
+
+The UI must NOT look like:
+
+* generic AI-generated SaaS dashboard
+* over-designed startup template
+* cluttered admin panel
+
+The UI should feel:
+
+* minimal
+* intentional
+* modern
+* human-designed
+* cinematic
+* clean
+* social
+
+Use:
+
+* generous spacing
+* simple layouts
+* subtle gradients
+* smooth animations
+* rounded corners
+* clean typography
+
+Avoid:
+
+* excessive cards everywhere
+* too many colors
+* overly flashy gradients
+* fake glassmorphism overload
+* crowded interfaces
+
+The design inspiration should feel closer to:
+
+* Discord
+* Linear
+* Notion simplicity
+* modern media apps
+
+==================================================
+FRONT PAGE / LANDING PAGE
+=========================
+
+The homepage should be EXTREMELY straightforward.
+
+NO marketing sections.
+NO fake testimonials.
+NO pricing sections.
+NO corporate startup fluff.
+
+ONLY:
+
+* Roomix logo
+* short explanation
+* Create Room button
+* small instruction section
+
+==================================================
+LANDING PAGE LAYOUT
+===================
+
+Centered layout.
+
+Top:
+
+* Roomix logo
+
+Middle:
+Large title:
+“Watch together. Hang out together.”
+
+Short subtitle:
+“Create a private room, invite friends, and sync media instantly.”
+
+Main button:
+[ Create Room ]
+
+Small secondary text:
+“No account required.”
+
+Below:
+Simple 3-step instruction section.
+
+==================================================
+INSTRUCTION SECTION
+===================
+
+Minimal instruction cards:
+
+1.
+
+Create a room
+
+2.
+
+Share the invite link
+
+3.
+
+Paste a magnet link or video URL and watch together
+
+Keep this section VERY simple.
+
+==================================================
+LOGO DESIGN
+===========
+
+Create a modern minimalist logo:
+
+Text:
+“roo” in rounded lowercase black text
+
+“mix” inside rounded rectangle
+
+Rectangle:
+
+* purple to pink to orange gradient
+
+“mix” text:
+
+* white lowercase
+* rounded geometric font
+
+Font style similar to:
+
+* Poppins
+* Satoshi
+* Circular
+* Inter Rounded
+
+The logo should feel:
+
+* modern
+* social
+* playful but premium
+
+==================================================
+TECH STACK
+==========
+
+Frontend:
+
+* Next.js latest App Router
+* TypeScript
+* Tailwind CSS
+* shadcn/ui
+* Framer Motion
+
+Backend:
+
+* Node.js
+* Express
+* Socket.IO
+
+Realtime Communication:
+
+* WebRTC
+* PeerJS
+
+Media:
+
+* WebTorrent for browser torrent streaming
+* HTML5 video player
+
+Deployment compatibility:
+
+* Frontend deployable on Vercel
+* Backend deployable on Railway or Render
+
+==================================================
+CORE MVP FEATURES
+=================
+
+1. ROOM SYSTEM
+
+Implement a REAL room system:
+
+* Create room button on homepage
+* Generate unique room ID
+* Redirect to:
+  /room/[roomId]
+* Shareable invite links
+* Join room instantly without account
+* In-memory room persistence initially
+* Random username generation if user does not enter one
+* User join/leave detection
+* Active room user list
+
+==================================================
+2. MEDIA INPUT SYSTEM
+=====================
+
+At the top of the room:
+
+* input field for magnet links or media URLs
+
+Example placeholder:
+“Paste magnet link or video URL...”
+
+Add:
+
+* “Add to Queue” button
+
+Supported media:
+
+* magnet links
+* direct MP4 URLs
+* supported browser-playable video URLs
+
+DO NOT implement piracy catalogs or search scraping.
+
+==================================================
+3. HELP / INSTRUCTION BUBBLE
+============================
+
+Add a small help icon beside the media input.
+
+When clicked:
+open small modal explaining:
+
+* how to get a magnet link
+* how Roomix works
+* that users provide their own media source
+
+Keep it simple and beginner-friendly.
+
+==================================================
+4. MEDIA QUEUE SYSTEM
+=====================
+
+Implement a REAL synchronized queue system.
+
+Features:
+
+* add media to queue
+* remove media
+* reorder queue
+* autoplay next item
+* show who added media
+* synchronized queue across users
+
+Queue layout example:
+
+## Now Playing
+
+Movie Name
+
+## Up Next
+
+1. Item
+2. Item
+3. Item
+
+==================================================
+5. HOST CONTROLS
+================
+
+The room creator becomes the default host.
+
+Host abilities:
+
+* play media
+* pause media
+* seek timeline
+* skip current media
+* reorder queue
+* remove queue items
+* add media
+* lock/unlock room
+* mute users
+* kick users
+* transfer host ownership
+
+Display:
+
+* HOST badge
+* crown icon beside username
+
+If host disconnects:
+automatically transfer host to another active user.
+
+==================================================
+6. SHARED ROOM COMMANDS
+=======================
+
+Implement slash commands in chat:
+
+* /pause
+* /play
+* /skip
+* /sync
+* /queue
+
+==================================================
+7. DEMOCRATIC VOTE SYSTEM
+=========================
+
+Implement voting system.
+
+Users can vote to:
+
+* pause playback
+* skip media
+* resync room
+
+Voting logic:
+
+* majority of active users required
+
+Example:
+User types:
+/pause
+
+System starts:
+“Vote to pause playback.”
+
+Display floating vote modal:
+
+* yes/no count
+* progress bar
+* countdown timer
+
+If vote passes:
+“Playback will pause in 1 minute.”
+
+==================================================
+8. ROOM CONTROL MODES
+=====================
+
+Add room modes:
+
+1. Host Only
+   Only host controls playback
+
+2. Shared Controls
+   All users can control playback
+
+3. Vote Controls
+   Playback actions require voting
+
+==================================================
+9. REAL WEBTORRENT IMPLEMENTATION
+=================================
+
+Implement actual WebTorrent browser streaming.
+
+Features:
+
+* accept magnet links
+* load torrent
+* detect playable video file
+* stream directly into HTML5 video player
+
+DO NOT fake torrent playback.
+
+==================================================
+10. VIDEO PLAYER
+================
+
+Features:
+
+* play
+* pause
+* seek
+* volume
+* fullscreen
+* loading indicator
+* current timestamp
+* duration
+
+==================================================
+11. REAL PLAYBACK SYNCHRONIZATION
+=================================
+
+Use Socket.IO for REAL synchronization:
+
+* play/pause sync
+* seeking sync
+* timestamp sync
+* queue sync
+* media sync
+* late join sync
+
+Host is authoritative controller.
+
+Late joiners automatically sync to:
+
+* current media
+* current timestamp
+* current queue
+
+Add:
+
+* “Re-sync” button
+
+==================================================
+12. VOICE CHAT
+==============
+
+Implement REAL voice communication using:
+
+* WebRTC
+* PeerJS
+
+Features:
+
+* join voice automatically
+* mute/unmute
+* low latency audio
+* voice activity indicators
+
+==================================================
+13. WEBCAM SYSTEM
+=================
+
+Implement REAL webcam streaming.
+
+Features:
+
+* camera on/off
+* floating webcam tiles
+* responsive webcam grid
+* active speaker glow
+
+==================================================
+14. TEXT CHAT
+=============
+
+Implement REAL realtime room chat.
+
+Features:
+
+* send messages
+* typing indicator
+* join/leave system messages
+* auto scroll
+* emoji support
+
+==================================================
+15. DISCORD-STYLE ROOM UI
+=========================
+
+## Layout:
+
+| Sidebar |           Video Player             |
+| Users   |                                    |
+| Voice   |------------------------------------|
+| Webcam  | Chat                               |
+------------------------------------------------
+
+Sidebar:
+
+* room users
+* mic indicators
+* webcam indicators
+* host badge
+
+Bottom controls:
+
+* mic
+* webcam
+* settings
+* leave room
+
+==================================================
+16. UI STYLE
+============
+
+Theme:
+
+* dark mode only
+* cinematic
+* modern
+* minimal
+* social
+
+Effects:
+
+* subtle animations
+* smooth hover states
+* rounded corners
+* clean spacing
+* restrained gradients
+
+DO NOT make the interface overly flashy.
+
+==================================================
+17. COLOR PALETTE
+=================
+
+Primary accent:
+
+* purple
+* pink
+* orange gradient
+
+Background:
+
+* dark gray
+* near-black panels
+
+==================================================
+18. RESPONSIVE DESIGN
+=====================
+
+Support:
+
+* desktop
+* tablet
+* mobile
+
+Features:
+
+* collapsible sidebar
+* collapsible chat
+* adaptive webcam layout
+
+==================================================
+19. CLEAN ARCHITECTURE
+======================
+
+Generate production-ready folder structure:
+
+* components
+* hooks
+* services
+* sockets
+* peer manager
+* room manager
+* utilities
+
+Use:
+
+* TypeScript
+* Zustand or Context API
+* reusable architecture
+
+==================================================
+20. IMPORTANT LEGAL NOTE
+========================
+
+Do NOT build:
+
+* piracy catalogs
+* movie scraping
+* illegal indexing
+
+Users provide their own media source.
+The platform only synchronizes playback and communication.
+
+==================================================
+21. FUTURE-READY ARCHITECTURE
+=============================
+
+Prepare scalable architecture for future Roomix products:
+
+* karaoke rooms
+* music listening rooms
+* livestream rooms
+* social lounges
+
+==================================================
+22. FINAL GOAL
+==============
+
+The finished MVP should allow multiple users to:
+
+* create room
+* join with invite link
+* paste magnet link or video URL
+* queue media
+* watch together in sync
+* use webcam/mic
+* chat live
+* vote pause/skip
+* moderate room
+
+The app should feel like:
+“Discord + Teleparty + Stremio in a clean minimal browser-based private room experience.”
+
+Generate:
+
+* complete frontend
+* complete backend
+* socket server
+* WebRTC implementation
+* WebTorrent integration
+* queue logic
+* synchronization logic
+* reusable components
+* responsive UI
+* package.json
+* environment variables
+* installation instructions
+* deployment instructions

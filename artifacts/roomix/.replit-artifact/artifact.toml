@@ -1,0 +1,31 @@
+kind = "web"
+previewPath = "/"
+title = "Roomix"
+version = "1.0.0"
+id = "artifacts/roomix"
+router = "path"
+
+[[integratedSkills]]
+name = "react-vite"
+version = "1.0.0"
+
+[[services]]
+name = "web"
+paths = [ "/" ]
+localPort = 25740
+
+[services.development]
+run = "pnpm --filter @workspace/roomix run dev"
+
+[services.production]
+build = [ "pnpm", "--filter", "@workspace/roomix", "run", "build" ]
+publicDir = "artifacts/roomix/dist/public"
+serve = "static"
+
+[[services.production.rewrites]]
+from = "/*"
+to = "/index.html"
+
+[services.env]
+PORT = "25740"
+BASE_PATH = "/"
