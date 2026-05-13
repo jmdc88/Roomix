@@ -41,7 +41,7 @@ A real-time browser-based social entertainment platform where friends can watch 
 ## Architecture decisions
 
 - **In-memory room state only** — no database needed for MVP; rooms expire when server restarts.
-- **WebTorrent via CDN** — WebTorrent uses Node.js built-ins (fs, os, path) that Vite can't bundle cleanly; loaded as a global via `<script>` in `index.html`.
+- **WebTorrent via CDN (browser-side)** — magnet links are handled entirely in the browser using `window.WebTorrent` (CDN script in `index.html`). WebRTC data channels + WebSocket trackers (`wss://`) connect to other browser peers without needing inbound TCP — which Replit's sandbox would block. Server-side Node.js WebTorrent (`webtorrent` npm package, `artifacts/api-server`) is retained for potential future server features but is NOT used for playback.
 - **PeerJS cloud server** — no self-hosted TURN/STUN needed for MVP; uses the public PeerJS cloud.
 - **Socket.IO path `/socket.io`** — served by the API server on the same domain, routed by the shared proxy alongside `/api`.
 - **Dark mode only** — CSS vars set dark palette in `:root`; `App.tsx` adds the `dark` class to `<html>` on mount; `@custom-variant dark` in CSS for component-level dark utilities.

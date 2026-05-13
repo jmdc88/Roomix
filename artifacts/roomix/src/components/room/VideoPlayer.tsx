@@ -10,15 +10,6 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 
 declare const WebTorrent: any;
 
-// One shared WebTorrent client — recreated on demand
-let wtClient: any = null;
-function getWtClient() {
-  if (!wtClient || wtClient.destroyed) {
-    wtClient = new WebTorrent();
-  }
-  return wtClient;
-}
-
 function formatTime(sec: number) {
   if (!isFinite(sec) || sec < 0) return "0:00";
   const m = Math.floor(sec / 60);
@@ -34,10 +25,10 @@ function formatBytes(n: number) {
 
 async function searchAndLoadSubtitles(
   videoEl: HTMLVideoElement,
-  torrentName: string,
+  title: string,
 ): Promise<boolean> {
   try {
-    const res = await fetch(`/api/subtitles?q=${encodeURIComponent(torrentName)}&lang=eng`);
+    const res = await fetch(`/api/subtitles?q=${encodeURIComponent(title)}&lang=eng`);
     if (!res.ok) return false;
     const results: { downloadLink: string }[] = await res.json();
     if (!results.length) return false;
@@ -70,11 +61,11 @@ async function searchAndLoadSubtitles(
   }
 }
 
-interface TorrentStats {
-  progress: number;   // 0–1
+interface TorrentInfo {
   peers: number;
-  speed: number;      // bytes/s
-  status: string;
+  progress: number;
+  downloadSpeed: number;
+  name: string | null;
 }
 
 export function VideoPlayer() {
@@ -88,17 +79,33 @@ export function VideoPlayer() {
   const [volume, setVolume] = useState(1);
   const [isMuted, setIsMuted] = useState(false);
 
-  const [isLoading, setIsLoading] = useState(false);
-  const [torrentStats, setTorrentStats] = useState<TorrentStats | null>(null);
-  const [torrentError, setTorrentError] = useState<string | null>(null);
+  // Torrent state
+  const [torrentLoading, setTorrentLoading] = useState(false);
+  const [torrentInfo, setTorrentInfo] = useState<TorrentInfo | null>(null);
+  const [streamError, setStreamError] = useState<string | null>(null);
+  const [isVideoLoading, setIsVideoLoading] = useState(false);
 
   const [subtitleActive, setSubtitleActive] = useState(false);
   const [hasSubtitles, setHasSubtitles] = useState(false);
 
-  // Active torrent ref for cleanup
-  const activeTorrentRef = useRef<any>(null);
+  // Keep a ref to the active WebTorrent client so we can destroy it on cleanup
+  const wtClientRef = useRef<any>(null);
+  const statsIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  // Use a ref for peer count so timeout callbacks read the live value (no stale closure)
+  const peersRef = useRef(0);
 
-  // ── Media loading ────────────────────────────────────────
+  function destroyTorrentClient() {
+    if (statsIntervalRef.current) {
+      clearInterval(statsIntervalRef.current);
+      statsIntervalRef.current = null;
+    }
+    if (wtClientRef.current) {
+      try { wtClientRef.current.destroy(); } catch {}
+      wtClientRef.current = null;
+    }
+  }
+
+  // ── Media loading ─────────────────────────────────────────
   useEffect(() => {
     if (!state?.currentMedia) return;
 
@@ -106,151 +113,145 @@ export function VideoPlayer() {
     const video = videoRef.current;
     if (!video) return;
 
-    // Reset state
-    setIsLoading(true);
-    setTorrentError(null);
-    setTorrentStats(null);
+    // Reset previous state
+    destroyTorrentClient();
+    setStreamError(null);
+    setTorrentInfo(null);
+    setTorrentLoading(false);
     setHasSubtitles(false);
     setSubtitleActive(false);
+    setIsVideoLoading(false);
+    video.src = "";
     Array.from(video.querySelectorAll("track[data-roomix]")).forEach((t) => t.remove());
 
-    // Remove previous active torrent
-    if (activeTorrentRef.current) {
-      try { activeTorrentRef.current.destroy(); } catch {}
-      activeTorrentRef.current = null;
-    }
+    const isMagnetUrl =
+      mediaUrl.startsWith("magnet:") ||
+      mediaUrl.startsWith("magnet%3A") ||
+      mediaUrl.endsWith(".torrent");
 
-    if (mediaUrl.startsWith("magnet:") || mediaUrl.endsWith(".torrent")) {
-      // ── WebTorrent path ────────────────────────────────
-      const client = getWtClient();
+    if (isMagnetUrl) {
+      // ── Browser-side WebTorrent (CDN) ──────────────────────────────────────
+      // Uses WebRTC data channels via wss:// trackers — works in Replit
+      // because it's the browser connecting out, no inbound TCP needed.
+      if (typeof WebTorrent === "undefined") {
+        setStreamError("WebTorrent is not available. Please reload the page.");
+        return;
+      }
+
+      setTorrentLoading(true);
+
+      const VIDEO_EXTS = /\.(mp4|mkv|webm|mov|avi|m4v|ogv|ogg|mpg|mpeg)$/i;
+
+      const client = new WebTorrent();
+      wtClientRef.current = client;
 
       client.on("error", (err: Error) => {
-        setTorrentError(`WebTorrent error: ${err.message}`);
-        setIsLoading(false);
+        setTorrentLoading(false);
+        setStreamError(`Torrent error: ${err.message}`);
       });
 
-      setTorrentStats({ progress: 0, peers: 0, speed: 0, status: "Connecting to peers…" });
+      const decodedMagnet = mediaUrl.startsWith("magnet%3A")
+        ? decodeURIComponent(mediaUrl)
+        : mediaUrl;
 
-      const torrent = client.add(mediaUrl, (t: any) => {
-        activeTorrentRef.current = t;
+      client.add(decodedMagnet, (torrent: any) => {
+        if (!wtClientRef.current) return; // component unmounted
 
-        // Find a playable file
-        const EXTS = /\.(mp4|mkv|webm|mov|avi|m4v|ogv)$/i;
-        const file =
-          t.files.find((f: any) => EXTS.test(f.name)) ||
-          t.files.reduce((a: any, b: any) => (a.length > b.length ? a : b), t.files[0]);
+        // Find largest video file
+        const videoFiles = torrent.files.filter((f: any) => VIDEO_EXTS.test(f.name));
+        const file = (videoFiles.length > 0 ? videoFiles : torrent.files)
+          .reduce((a: any, b: any) => (a.length > b.length ? a : b));
 
-        if (!file) {
-          setTorrentError("No playable video file found in this torrent.");
-          setIsLoading(false);
-          return;
-        }
-
-        // Deselect other files to save bandwidth
-        t.files.forEach((f: any) => { if (f !== file) f.deselect(); });
-
-        // Progress ticker
-        const statsInterval = setInterval(() => {
-          setTorrentStats({
-            progress: t.progress,
-            peers: t.numPeers,
-            speed: t.downloadSpeed,
-            status: t.progress < 1 ? "Downloading…" : "Streaming",
-          });
-        }, 1000);
-
-        t.once("done", () => clearInterval(statsInterval));
-
-        // Use renderTo for true streaming playback via MediaSource
+        // Render the torrent file directly to the <video> element
+        // WebTorrent streams it via MediaSource/ObjectURL automatically
         file.renderTo(video, { autoplay: false }, (err: Error | null) => {
-          clearInterval(statsInterval);
+          if (!wtClientRef.current) return;
           if (err) {
-            // Fallback: blob URL (requires near-complete download)
-            setTorrentStats({ progress: 0, peers: t.numPeers, speed: t.downloadSpeed, status: "Buffering (fallback)…" });
-            file.getBlobURL((blobErr: Error | null, url: string) => {
-              if (blobErr || !url) {
-                setTorrentError("Could not load the video. Try a different magnet link.");
-                setIsLoading(false);
-              } else {
-                video.src = url;
-                setIsLoading(false);
-                setTorrentStats(null);
-              }
+            setTorrentLoading(false);
+            setStreamError(`Could not render video: ${err.message}`);
+            return;
+          }
+          setTorrentLoading(false);
+          setIsVideoLoading(false);
+
+          // Auto-search subtitles by torrent name
+          const searchName =
+            torrent.name?.replace(/\.[^.]+$/, "") ?? file.name?.replace(/\.[^.]+$/, "") ?? "";
+          if (searchName) {
+            searchAndLoadSubtitles(video, searchName).then((found) => {
+              setHasSubtitles(found);
+              if (found) setSubtitleActive(true);
             });
-          } else {
-            setIsLoading(false);
-            setTorrentStats(null);
           }
         });
 
-        // Subtitle auto-search
-        const name = t.name || file.name.replace(/\.[^.]+$/, "");
-        searchAndLoadSubtitles(video, name).then((found) => {
-          setHasSubtitles(found);
-          if (found) setSubtitleActive(true);
+        // Live stats polling
+        statsIntervalRef.current = setInterval(() => {
+          if (!wtClientRef.current) return;
+          peersRef.current = torrent.numPeers;
+          setTorrentInfo({
+            peers: torrent.numPeers,
+            progress: torrent.progress,
+            downloadSpeed: torrent.downloadSpeed,
+            name: torrent.name ?? null,
+          });
+        }, 1000);
+
+        // Initial stat update
+        peersRef.current = torrent.numPeers;
+        setTorrentInfo({
+          peers: torrent.numPeers,
+          progress: torrent.progress,
+          downloadSpeed: torrent.downloadSpeed,
+          name: torrent.name ?? null,
         });
       });
 
-      // Show peer-discovery progress even before torrent is ready
-      const earlyInterval = setInterval(() => {
-        if (!torrent || torrent.destroyed) { clearInterval(earlyInterval); return; }
-        setTorrentStats((prev) => ({
-          progress: torrent.progress ?? 0,
-          peers: torrent.numPeers ?? 0,
-          speed: torrent.downloadSpeed ?? 0,
-          status: prev?.status ?? "Connecting to peers…",
-        }));
-      }, 800);
-      torrent.once("ready", () => clearInterval(earlyInterval));
-
-      // Timeout: warn if no peers found after 20 s
-      const timeout = setTimeout(() => {
-        if (!activeTorrentRef.current) return;
-        if (activeTorrentRef.current.numPeers === 0) {
-          setTorrentError("No peers found. This torrent may not have WebRTC-compatible seeders. Try a public WebTorrent-compatible magnet (e.g. Sintel).");
-          setIsLoading(false);
+      // Show a "searching for peers" warning if nothing connects after 30 s
+      // Uses peersRef so the callback always reads the current live value
+      const peerTimeout = setTimeout(() => {
+        if (wtClientRef.current && peersRef.current === 0) {
+          setStreamError(
+            "No peers found yet. This torrent may have limited seeders. " +
+            "Keep waiting, or paste a direct .mp4 URL instead."
+          );
         }
-      }, 20_000);
+      }, 30_000);
 
       return () => {
-        clearTimeout(timeout);
-        clearInterval(earlyInterval);
+        clearTimeout(peerTimeout);
+        destroyTorrentClient();
       };
+
     } else {
-      // ── Direct URL path ─────────────────────────────────
+      // ── Direct URL ──────────────────────────────────────────────────────────
       video.src = mediaUrl;
       video.load();
-      video.oncanplay = () => setIsLoading(false);
+      setIsVideoLoading(true);
+
+      video.oncanplay = () => setIsVideoLoading(false);
       video.onerror = () => {
-        setIsLoading(false);
-        setTorrentError("Could not load this URL. Check the link and try again.");
+        setIsVideoLoading(false);
+        setStreamError("Could not load this URL. Check the link and try again.");
       };
     }
 
-    return () => {
-      if (activeTorrentRef.current) {
-        try { activeTorrentRef.current.destroy(); } catch {}
-        activeTorrentRef.current = null;
-      }
-    };
+    return destroyTorrentClient;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [state?.currentMedia]);
 
-  // ── Playback sync from server state ─────────────────────
+  // ── Playback sync from room state ─────────────────────────
   useEffect(() => {
     const video = videoRef.current;
     if (!video || !state) return;
-
-    if (state.isPlaying && video.paused) {
-      video.play().catch(() => null);
-    } else if (!state.isPlaying && !video.paused) {
-      video.pause();
-    }
-    if (Math.abs(video.currentTime - state.currentTimestamp) > 1) {
+    if (state.isPlaying && video.paused) video.play().catch(() => null);
+    else if (!state.isPlaying && !video.paused) video.pause();
+    if (Math.abs(video.currentTime - state.currentTimestamp) > 1.5) {
       video.currentTime = state.currentTimestamp;
     }
   }, [state?.isPlaying, state?.currentTimestamp]);
 
-  // ── Host heartbeat: broadcast position every 5 s ────────
+  // ── Host heartbeat every 5 s ──────────────────────────────
   useEffect(() => {
     if (!socket || !state?.currentMedia) return;
     const isController = state.controlMode === "shared" || socket.id === state.hostId;
@@ -269,7 +270,7 @@ export function VideoPlayer() {
     return () => clearInterval(id);
   }, [socket, roomId, state?.hostId, state?.controlMode, state?.currentMedia]);
 
-  // ── Subtitle toggle ──────────────────────────────────────
+  // ── Subtitle toggle ───────────────────────────────────────
   const toggleSubtitles = useCallback(() => {
     const video = videoRef.current;
     if (!video) return;
@@ -278,11 +279,9 @@ export function VideoPlayer() {
     setSubtitleActive(next);
   }, [subtitleActive]);
 
-  // ── Controls ─────────────────────────────────────────────
+  // ── Controls ──────────────────────────────────────────────
   const canControl =
-    !state ||
-    state.controlMode === "shared" ||
-    socket?.id === state.hostId;
+    !state || state.controlMode === "shared" || socket?.id === state.hostId;
 
   const togglePlay = () => {
     if (!socket || !canControl) return;
@@ -306,6 +305,11 @@ export function VideoPlayer() {
     else containerRef.current.requestFullscreen();
   };
 
+  const isMagnet =
+    state?.currentMedia?.startsWith("magnet:") ||
+    state?.currentMedia?.endsWith(".torrent");
+  const showLoadingOverlay = torrentLoading || isVideoLoading;
+
   return (
     <div
       ref={containerRef}
@@ -328,55 +332,78 @@ export function VideoPlayer() {
             onClick={togglePlay}
           />
 
-          {/* ── Loading / torrent stats overlay ─── */}
-          {(isLoading || torrentStats) && !torrentError && (
-            <div className="absolute inset-0 flex flex-col items-center justify-center bg-black/70 backdrop-blur-sm z-10 gap-4 px-8">
+          {/* ── Loading overlay ──────────────────────── */}
+          {showLoadingOverlay && !streamError && (
+            <div className="absolute inset-0 flex flex-col items-center justify-center bg-black/75 backdrop-blur-sm z-10 gap-5 px-8">
               <Loader2 className="w-10 h-10 animate-spin text-primary" />
 
-              {torrentStats && (
+              {torrentLoading && (
                 <div className="w-full max-w-xs space-y-3 text-center">
-                  <p className="text-sm font-medium text-white">{torrentStats.status}</p>
+                  <p className="text-sm font-semibold text-white">
+                    {torrentInfo?.name
+                      ? `Loading: ${torrentInfo.name}`
+                      : torrentInfo && torrentInfo.peers > 0
+                      ? "Connecting to seeders…"
+                      : "Searching for peers…"}
+                  </p>
 
-                  {/* Progress bar */}
-                  <div className="w-full bg-white/10 rounded-full h-1.5">
-                    <div
-                      className="bg-primary h-1.5 rounded-full transition-all duration-500"
-                      style={{ width: `${Math.round(torrentStats.progress * 100)}%` }}
-                    />
-                  </div>
+                  {torrentInfo && torrentInfo.progress > 0 && (
+                    <div className="w-full bg-white/10 rounded-full h-1.5">
+                      <div
+                        className="bg-primary h-1.5 rounded-full transition-all duration-500"
+                        style={{ width: `${Math.min(100, Math.round(torrentInfo.progress * 100))}%` }}
+                      />
+                    </div>
+                  )}
 
-                  <div className="flex justify-between text-xs text-white/60">
-                    <span className="flex items-center gap-1">
-                      <Wifi className="w-3 h-3" />
-                      {torrentStats.peers} peer{torrentStats.peers !== 1 ? "s" : ""}
-                    </span>
-                    <span>{Math.round(torrentStats.progress * 100)}%</span>
-                    <span>{formatBytes(torrentStats.speed)}</span>
-                  </div>
+                  {torrentInfo && (
+                    <div className="flex justify-center gap-4 text-xs text-white/60">
+                      <span className="flex items-center gap-1">
+                        <Wifi className="w-3 h-3" />
+                        {torrentInfo.peers} peer{torrentInfo.peers !== 1 ? "s" : ""}
+                      </span>
+                      {torrentInfo.progress > 0 && (
+                        <span>{Math.round(torrentInfo.progress * 100)}%</span>
+                      )}
+                      {torrentInfo.downloadSpeed > 0 && (
+                        <span>{formatBytes(torrentInfo.downloadSpeed)}</span>
+                      )}
+                    </div>
+                  )}
 
-                  {torrentStats.peers === 0 && (
+                  {(!torrentInfo || torrentInfo.peers === 0) && (
                     <p className="text-xs text-yellow-400/80">
-                      Searching for peers… this may take a moment.
+                      Connecting via WebRTC & trackers…
                     </p>
                   )}
                 </div>
               )}
+
+              {isVideoLoading && !torrentLoading && (
+                <p className="text-sm text-white/60">Buffering…</p>
+              )}
             </div>
           )}
 
-          {/* ── Error overlay ────────────────────── */}
-          {torrentError && (
+          {/* ── Soft peer-search warning ─────────────── */}
+          {streamError && torrentLoading && (
+            <div className="absolute bottom-20 left-4 right-4 z-20 bg-yellow-900/80 border border-yellow-600/50 rounded-xl p-3 text-xs text-yellow-200 backdrop-blur-sm">
+              <p className="font-semibold mb-0.5 flex items-center gap-1.5">
+                <AlertTriangle className="w-3.5 h-3.5" /> Still searching…
+              </p>
+              <p className="opacity-80">{streamError}</p>
+            </div>
+          )}
+
+          {/* ── Hard error ───────────────────────────── */}
+          {streamError && !torrentLoading && (
             <div className="absolute inset-0 flex flex-col items-center justify-center bg-black/80 z-10 px-8 gap-4 text-center">
               <AlertTriangle className="w-10 h-10 text-red-400" />
-              <p className="text-sm text-white/90 max-w-sm">{torrentError}</p>
-              <p className="text-xs text-white/40 max-w-sm">
-                Works best with public-domain torrents that have WebRTC-capable seeders.
-                Try: <span className="font-mono text-primary/80">magnet:?xt=urn:btih:08ada5a7a6183aae1e09d831df6748d566095a10</span> (Sintel)
-              </p>
+              <p className="text-sm text-white/90 max-w-sm">{streamError}</p>
             </div>
           )}
 
-          {/* ── Controls bar ──────────────────────── */}
+          {/* ── Controls bar ─────────────────────────── */}
           <div className="absolute bottom-0 left-0 right-0 px-4 pt-8 pb-3 bg-gradient-to-t from-black/90 via-black/40 to-transparent opacity-0 group-hover:opacity-100 transition-opacity flex flex-col gap-2 z-20">
             <div className="flex items-center gap-2">
               <span className="text-xs font-mono text-white/80">{formatTime(currentTime)}</span>
@@ -392,12 +419,7 @@ export function VideoPlayer() {
 
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-1">
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  onClick={togglePlay}
-                  className="text-white hover:bg-white/20 h-8 w-8"
-                >
+                <Button variant="ghost" size="icon" onClick={togglePlay} className="text-white hover:bg-white/20 h-8 w-8">
                   {isPlayingLocal ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4" />}
                 </Button>
 
@@ -434,16 +456,17 @@ export function VideoPlayer() {
               </div>
 
               <div className="flex items-center gap-1">
-                {torrentStats && (
+                {/* Live torrent stats badge */}
+                {isMagnet && torrentInfo && torrentInfo.peers > 0 && (
                   <Tooltip>
                     <TooltipTrigger asChild>
-                      <div className="flex items-center gap-1 text-xs text-white/50 px-2">
+                      <div className="flex items-center gap-1 text-xs text-white/50 px-2 cursor-default">
                         <Wifi className="w-3 h-3" />
-                        {torrentStats.peers}p · {Math.round(torrentStats.progress * 100)}%
+                        {torrentInfo.peers}p
                       </div>
                     </TooltipTrigger>
                     <TooltipContent>
-                      {torrentStats.peers} peers · {formatBytes(torrentStats.speed)}
+                      {torrentInfo.peers} peers · {formatBytes(torrentInfo.downloadSpeed)}
                     </TooltipContent>
                   </Tooltip>
                 )}

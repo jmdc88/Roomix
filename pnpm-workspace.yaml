@@ -40,6 +40,8 @@ onlyBuiltDependencies:
   - '@swc/core'
   - esbuild
   - msw
+  - node-datachannel
+  - utp-native
   - unrs-resolver
 
 overrides:
